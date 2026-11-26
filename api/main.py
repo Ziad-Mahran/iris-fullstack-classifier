@@ -8,20 +8,20 @@ except ImportError:  # DB driver optional when no DB is used
     psycopg = None
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
-# Load environment variables from .env file
 from dotenv import load_dotenv
+
 load_dotenv()
 
-DB_URL = os.environ["DATABASE_URL"] if "DATABASE_URL" in os.environ else None
+DB_URL = os.environ.get("DATABASE_URL")
 
-# Load the trained model created in the notebook
 with open(os.path.join("model", "iris_model.pkl"), "rb") as f:
     model = pickle.load(f)
+
+CLASS_NAMES = ["setosa", "versicolor", "virginica"]
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # Create the log table once at startup (only if a DB is configured)
     if DB_URL is not None and psycopg is not None:
         with psycopg.connect(DB_URL) as conn:
             conn.execute(
@@ -57,25 +57,24 @@ class PredictRequest(BaseModel):
 class PredictResponse(BaseModel):
     prediction: dict[str, int | str] = Field(
         ...,
-        description="Prediction result containing the class label and class name. The class label is an integer (0, 1, or 2) corresponding to the iris species, and the class name is a string representing the species name.",
+        description="Prediction result containing the class label (0, 1, or 2) and the species name.",
     )
-
 
 
 @app.post("/predict", response_model=PredictResponse)
 def predict(payload: PredictRequest):
-    # model.predict returns a 1-D array for a single sample -> [class_label]
     prediction = model.predict([payload.feature_array]).tolist()
 
     if DB_URL is not None and psycopg is not None:
-        # Log the inference (DB column is INT, so store the scalar label)
         with psycopg.connect(DB_URL) as conn:
             conn.execute(
                 "INSERT INTO inferences (features, prediction) VALUES (%s, %s)",
                 (payload.feature_array, prediction[0]),
             )
 
-    return {"prediction": {
-        "class_id ": prediction[0],
-        "class_name": ["setosa", "versicolor", "virginica"][prediction[0]],
-    }}
+    return {
+        "prediction": {
+            "class_id": prediction[0], 
+            "class_name": CLASS_NAMES[prediction[0]],
+        }
+    }
